@@ -17,6 +17,7 @@
 #include <linux/fs.h>
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/sched.h>
@@ -183,6 +184,16 @@ static long hc_xlate_one(struct mm_struct *mm, unsigned long va, u64 *pa)
 	if (!vma)
 		return -EFAULT;
 	if (vma->vm_flags & (VM_IO | VM_PFNMAP)) {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 10, 0)
+		/* kareem: 6.8.0-51-generic has no follow_pfnmap_start (added 6.10).
+		 * follow_pfn is the 6.8 equivalent for a PFNMAP vma. */
+		unsigned long pfn;
+		int err = follow_pfn(vma, va, &pfn);
+		if (err)
+			return err;
+		*pa = (u64)pfn << PAGE_SHIFT;
+		return 0;
+#else
 		struct follow_pfnmap_args args = { .vma = vma, .address = va };
 		int err = follow_pfnmap_start(&args);
 		if (err)
@@ -190,10 +201,11 @@ static long hc_xlate_one(struct mm_struct *mm, unsigned long va, u64 *pa)
 		*pa = (u64)args.pfn << PAGE_SHIFT;
 		follow_pfnmap_end(&args);
 		return 0;
+#endif
 	}
 	if (get_user_pages_remote(mm, va, 1, FOLL_WRITE, &pg, NULL) != 1)
 		return -EFAULT;
-	*pa = page_to_phys(pg);
+	*pa = (u64)page_to_pfn(pg) << PAGE_SHIFT; /* 6.8: page_to_phys not exported in headers */
 	put_page(pg);		/* the mapping's owner (a GEM object) keeps the page */
 	return 0;
 }
