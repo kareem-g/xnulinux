@@ -276,3 +276,48 @@ void fki_high_txn_restore(void *txn) { (void)txn; }
 EXPORT_SYMBOL(fki_high_txn_restore);
 void fki_high_txn_end(void *txn) { (void)txn; }
 EXPORT_SYMBOL(fki_high_txn_end);
+
+/* ---- arch init / exit / linux-runs / FPU forget (x86) ---- */
+
+void fki_fpsimd_forget(void)
+{
+	kernel_fpu_begin();
+	kernel_fpu_end();
+}
+
+static void *fki_alt_stack[NR_CPUS];
+#define FKI_ALT_STACK_ORDER get_order(2 * THREAD_SIZE)
+
+static void fki_free_alt_stacks(void)
+{
+	int cpu;
+	for_each_possible_cpu(cpu) {
+		if (fki_alt_stack[cpu])
+			free_pages((unsigned long)fki_alt_stack[cpu], FKI_ALT_STACK_ORDER);
+		fki_alt_stack[cpu] = NULL;
+	}
+}
+
+void fki_arch_linux_runs(void (*fn)(void *), void *arg)
+{
+	fn(arg);
+}
+
+int fki_arch_init(void)
+{
+	int cpu;
+	for_each_possible_cpu(cpu) {
+		struct page *pg = alloc_pages(GFP_KERNEL, FKI_ALT_STACK_ORDER);
+		if (!pg) {
+			fki_free_alt_stacks();
+			return -ENOMEM;
+		}
+		fki_alt_stack[cpu] = page_address(pg);
+	}
+	return 0;
+}
+
+void fki_arch_exit(void)
+{
+	fki_free_alt_stacks();
+}
